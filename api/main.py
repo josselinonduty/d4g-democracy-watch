@@ -20,10 +20,11 @@ from starlette.responses import JSONResponse
 load_dotenv()
 
 from api.config import get_allowed_origins  # noqa: E402
-from api.db import dispose_engine, fetch_one  # noqa: E402
+from api.db import dispose_engine, fetch_one, get_engine  # noqa: E402
 from api.queries import health_probe  # noqa: E402
 from api.routers import amendements, dossiers, scrutins, stats  # noqa: E402
 from api.similarity import similarity_index  # noqa: E402
+from etl.database import upgrade_analysis_tables  # noqa: E402
 from web.templates import STATIC_DIR, render  # noqa: E402
 from web.views import router as web_router  # noqa: E402
 
@@ -38,6 +39,12 @@ async def lifespan(app: FastAPI):
     vectorielle prend quelques secondes, autant les payer au démarrage que sur
     une requête utilisateur.
     """
+    try:
+        upgrade_analysis_tables(get_engine())
+    except Exception as exc:
+        # Utilisateur en lecture seule ou base absente : l'API démarre quand
+        # même, les lectures de mentions échoueront jusqu'au rattrapage.
+        logging.warning("Rattrapage du schéma d'analyse impossible : %s", exc)
     similarity_index.load()
     yield
     similarity_index.unload()

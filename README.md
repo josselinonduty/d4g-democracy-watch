@@ -435,6 +435,52 @@ uv run python -m analysis.detect_mentions_regex --persist
 - Le repérage regex ne remplit ni `entite`, ni `typeEntite`, ni `externe` : identifier et
   qualifier l'entité demande une analyse sémantique (prévue dans une itération ultérieure).
 
+## Qualification des mentions (passe Jev)
+
+Troisième passe, après la regex (repérage) et GLiNER (nommage) :
+`analysis/classify_mentions_jev.py` pose trois questions typées sur chaque mention nommée par
+GLiNER, à un classifieur de la famille Jev (réponses en probabilités) :
+
+- `est_collaborateur` (oui/non) : la citation déclare-t-elle une collaboration avec l'entité, ou
+  l'entité suit-elle la tournure par hasard ?
+- `type_entite` (choix) : entreprise, fédération professionnelle, syndicat, association, ONG,
+  think tank, organe public, autre. Remplace le libellé NER de GLiNER, dont le générique
+  « organisation » laissait `externe=NULL` et sortait la mention du diagramme.
+- `force_lien` (échelle) : simple citation, inspiration, rédaction commune (JSONL seulement).
+
+Les backends vivent dans `analysis/decision/`, sur le modèle de `etl/embedding/` : `laya`
+(mmBERT multilingue en mémoire, CPU ; paquet `laya` à installer à part), `semif` (serveur SemIf,
+Qwen3.5-4B, GPU ; couvre aussi un serveur Laya ou openjev distant) et `jev` (API hébergée,
+`JEV_API_URL` + `JEV_API_KEY`). `--escalate` envoie au second backend les réponses incertaines ;
+ce qui reste incertain garde `externe=NULL` (« à vérifier »).
+
+```bash
+just classify-mentions-jev --dossier DLR5L17N53187              # JSONL uniquement
+just classify-mentions-jev --escalate semif --persist           # laya, puis SemIf si doute
+just classify-mentions-jev --dossier DLR5L17N53187 --recall     # + paragraphes sans tournure
+```
+
+- Lignes taguées `modele='jev-<backend>[+<escalade>]:v1'`, avec la probabilité de collaboration
+  dans la colonne `confiance`. Les mentions écartées sont gardées avec `externe=NULL` et une
+  confiance basse. Écriture idempotente par amendement, qui remplace toute ligne `jev-*`
+  antérieure.
+- Dès qu'un amendement a des lignes `jev-*`, l'API ne compte plus ses lignes `gliner:v1` dans le
+  diagramme : pas de double compte, et les faux positifs écartés disparaissent.
+- JSONL : `analysis/output/mentions_jev.jsonl`, avec les distributions complètes, le verdict
+  GLiNER d'origine et le backend retenu.
+
+**Avant de s'y fier**, étiqueter ~200 mentions du dossier de calage de GLiNER et choisir les
+seuils sur ces données plutôt que de garder les défauts :
+
+```bash
+just evaluate-mentions-jev export --limit 200        # gabarit analysis/output/labels_jev.jsonl
+# remplir est_collaborateur / type_entite / force_lien, puis :
+just evaluate-mentions-jev score analysis/output/labels_jev.jsonl --backend laya --backend semif
+```
+
+Le récap compare GLiNER seul et GLiNER + chaque backend, en mettant en avant le nombre de
+lignes GLiNER à `externe=NULL` tranchées correctement, puis balaie les seuils.
+
 ## Tables d'analyse et rebuild
 
 `amendement_mentions` est une **table d'analyse** : elle n'est pas listée dans `ETL_TABLES`
@@ -442,3 +488,8 @@ uv run python -m analysis.detect_mentions_regex --persist
 qui sont détruites puis rechargées. Sa colonne `amendementUid` est une référence *molle* vers
 `amendements.uid` (pas de `ForeignKey`), afin qu'aucune contrainte ne bloque le drop de la table
 ETL. Pour ajouter une nouvelle analyse, créer un modèle sur ce principe (hors `ETL_TABLES`).
+
+Comme ces tables survivent aux rebuilds, `create_all` ne leur ajoute jamais de colonne. Une
+colonne ajoutée après coup (ex. `confiance`) se déclare dans `ANALYSIS_COLUMNS`
+(`etl/database.py`) : `upgrade_analysis_tables()` l'ajoute (`ADD COLUMN IF NOT EXISTS`) au
+rebuild, au démarrage de l'API et avant chaque écriture de la passe Jev.

@@ -32,6 +32,16 @@ detect-mentions-regex *ARGS:
 extract-entities-gliner *ARGS:
   uv run python -m analysis.extract_entities_gliner {{ARGS}}
 
+# Qualifier les mentions GLiNER avec un classifieur à questions typées (Jev)
+# Extra flags pass through, e.g.: just classify-mentions-jev --escalate semif --persist
+classify-mentions-jev *ARGS:
+  uv run python -m analysis.classify_mentions_jev {{ARGS}}
+
+# Évaluer la passe Jev sur un jeu étiqueté (export d'un gabarit, puis score)
+# e.g.: just evaluate-mentions-jev export --limit 200
+evaluate-mentions-jev *ARGS:
+  uv run python -m analysis.evaluate_mentions_jev {{ARGS}}
+
 # Drop the DuckDB vector tables
 vector-db-rebuild:
   uv run main.py --rebuild-vector-database

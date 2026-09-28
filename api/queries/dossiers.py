@@ -9,9 +9,11 @@ from sqlalchemy import (
     exists,
     func,
     literal,
+    or_,
     select,
 )
 from sqlalchemy.dialects.postgresql import JSON, aggregate_order_by
+from sqlalchemy.orm import aliased
 from sqlalchemy.sql import ColumnElement, Select
 
 from models.acte_legislatif import ActeLegislatif
@@ -249,6 +251,33 @@ def dossier_histogram(uid: str) -> Select:
     )
 
 
+#: Tags `modele` des passes de nommage et de qualification (voir
+#: `analysis/extract_entities_gliner.py` et `analysis/classify_mentions_jev.py`).
+GLINER_MODELE = "gliner:v1"
+JEV_MODELE_PREFIX = "jev-"
+
+
+def _not_superseded() -> ColumnElement[bool]:
+    """Écarte les lignes GLiNER d'un amendement déjà qualifié par la passe Jev.
+
+    La passe Jev relit les mentions GLiNER et écrit ses propres lignes à côté :
+    compter les deux ferait apparaître chaque collaboration deux fois dans le
+    diagramme, et y laisserait les faux positifs que Jev a écartés.
+    """
+    jev = aliased(AmendementMention)
+    return or_(
+        AmendementMention.modele.is_distinct_from(GLINER_MODELE),
+        ~exists(
+            select(literal(1))
+            .select_from(jev)
+            .where(
+                jev.amendementUid == AmendementMention.amendementUid,
+                jev.modele.startswith(JEV_MODELE_PREFIX),
+            )
+        ),
+    )
+
+
 def dossier_mentions_by_group(uid: str) -> Select:
     """Mentions externes d'un dossier, ventilées par groupe politique."""
     cnt = cast(func.count(AmendementMention.id), Integer).label("cnt")
@@ -261,6 +290,7 @@ def dossier_mentions_by_group(uid: str) -> Select:
         .where(
             Amendement.dossierRefUid == uid,
             AmendementMention.externe.is_(True),
+            _not_superseded(),
         )
         .group_by(Organe.libelleAbrev)
         .order_by(cnt.desc())
@@ -320,6 +350,8 @@ def amendements_page(
         AmendementMention.typeEntite,
         "externe",
         AmendementMention.externe,
+        "confiance",
+        AmendementMention.confiance,
     )
     mentions = (
         select(
@@ -538,6 +570,7 @@ def mention_counts(uid: str) -> Select:
                 func.count().filter(
                     AmendementMention.externe.is_(True),
                     AmendementMention.entite.is_not(None),
+                    _not_superseded(),
                 ),
                 Integer,
             ).label("named"),
@@ -569,6 +602,7 @@ def mention_links(uid: str) -> Select:
             Amendement.dossierRefUid == uid,
             AmendementMention.externe.is_(True),
             AmendementMention.entite.is_not(None),
+            _not_superseded(),
         )
         .group_by(
             Organe.libelleAbrev,

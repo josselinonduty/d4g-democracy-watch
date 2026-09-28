@@ -1,6 +1,6 @@
 from os import getenv
 
-from sqlalchemy import URL, create_engine, pool
+from sqlalchemy import URL, create_engine, pool, text
 
 import models  # noqa: F401  # pyright: ignore[reportUnusedImport]  # registers all ORM models with Base.metadata
 from models.base import Base
@@ -63,6 +63,32 @@ def _get_etl_tables():
     return [table for table in Base.metadata.sorted_tables if table.name in ETL_TABLES]
 
 
+# Colonnes ajoutées après coup aux tables d'analyse. `create_all` ne modifie
+# jamais une table existante, et ces tables survivent aux rebuilds : sans ce
+# rattrapage, une base créée avant l'ajout garderait l'ancien schéma et toute
+# lecture ORM de la table échouerait. (table, colonne, type SQL)
+ANALYSIS_COLUMNS = [
+    ("amendement_mentions", "confiance", "DOUBLE PRECISION"),
+]
+
+
+def upgrade_analysis_tables(engine=None):
+    """Ajoute aux tables d'analyse existantes les colonnes qui leur manquent.
+
+    Idempotent (`ADD COLUMN IF NOT EXISTS`) : appelé par le rebuild, par les
+    passes d'analyse avant d'écrire, et au démarrage de l'API.
+    """
+    engine = engine or get_engine()
+    with engine.begin() as conn:
+        for table, column, sql_type in ANALYSIS_COLUMNS:
+            conn.execute(
+                text(
+                    f'ALTER TABLE IF EXISTS "{table}" '
+                    f'ADD COLUMN IF NOT EXISTS "{column}" {sql_type}'
+                )
+            )
+
+
 def create_db():
     """Rebuild the ETL-managed tables from the schema.
 
@@ -76,6 +102,7 @@ def create_db():
     print(etl_tables)
     Base.metadata.drop_all(engine, tables=etl_tables)
     Base.metadata.create_all(engine)
+    upgrade_analysis_tables(engine)
     print("Db was created")
     return Base.metadata.tables
 

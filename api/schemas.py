@@ -109,6 +109,8 @@ class Mention(BaseModel):
     entite: str | None = None
     typeEntite: str | None = None
     externe: bool | None = None
+    #: Probabilité de collaboration estimée par la passe Jev ; NULL ailleurs.
+    confiance: float | None = None
 
 
 class AmendementListItem(BaseModel):

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, Text, func
+from sqlalchemy import Boolean, DateTime, Float, Text, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from models.base import Base
@@ -39,6 +39,11 @@ class AmendementMention(Base):
     typeEntite: Mapped[str | None]
     # True si acteur d'intérêt privé/externe, False si institution publique.
     externe: Mapped[bool | None] = mapped_column(Boolean)
+    # Probabilité, selon le classifieur, que la citation déclare bien une
+    # collaboration avec `entite`. NULL pour les passes qui ne l'estiment pas
+    # (regex, gliner) : l'UI peut ainsi masquer les mentions limites sans
+    # imposer une coupure binaire à l'écriture.
+    confiance: Mapped[float | None] = mapped_column(Float)
 
     # Provenance : le modèle varie pendant le POC, on trace ce qui a produit la ligne.
     modele: Mapped[str | None]
